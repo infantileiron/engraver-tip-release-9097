@@ -48,9 +48,12 @@ NGINX 提供本机 HTTP 入口，PostgreSQL 保存数据版本、计算和签审
 | 轮询实算和查阅交接清单 | `GET /api/runs/{run_id}`、`GET /api/plans/{run_id}` |
 | 记录复核 | `POST /api/plans/{run_id}/review`，JSON 为 `{"decision":"approved","note":"已核对明细"}`，退回用 `returned` |
 | 导出已签发的工作清单 | `GET /api/plans/{run_id}/export` |
+| 模型换型判断 / 换型与签发合并提交 | 见下文「模型换型判断」：`GET/POST /api/changeover/*`、`POST /api/plans/{run_id}/changeover-sign` |
 
 数据导入按内容哈希去重。CSV 须包含下列字段和唯一的 `case_id`。
-`cohort` 接受 `history`（参考或训练）和 `candidate`（待计算）。
+`cohort` 接受 `history`（参考或训练）、`candidate`（待计算）和
+`trial`（已确认三类标签的换型评估试刻；`shift_lot` 以 `NOV` 开头归入
+上月整月复核组，以 `DEC` 开头归入本班试刻组）。
 
 | 字段 | 类型 |
 |---|---|
@@ -62,6 +65,62 @@ NGINX 提供本机 HTTP 入口，PostgreSQL 保存数据版本、计算和签审
 | `runout_um` | number |
 | `cycles` | number |
 | `disposition` | optional_category |
+
+## 模型换型判断
+
+换型在“候选 ExtraTrees（`RG-ETREE-CAND-202612`）”与“现役工艺阈值规则
+（`RG-RULE-ACTIVE-202603`）”之间进行，规则实现在
+`backend/src/business/changeover.py`，持久化与幂等在
+`backend/src/changeovers.py`，接口在 `backend/src/changeover_api.py`。
+
+业务规则（与验收口径一一对应）：
+
+1. **公布值对账**：上月公布准确率与上月整月复核组的实算准确率比较，
+   绝对偏差 ≤ 2 个百分点才算对得上；超过则 `reconciliation.reconciled=false`、
+   `gate="mismatch_rejected"`，公布值不参与换型，判断一律以复核实算召回为准。
+   演示场景中公布值 0.942、整月复核实算 0.822，偏差约 12.0pp，还原
+   “公布比复核高十几个点、按它换型会选错”的陷阱。
+2. **两组齐三类、只按一组判断**：`last_month`（`NOV-REVIEW`，上月整月复核，
+   对照组）与 `current_shift`（`DEC-TRIAL`，本班试刻，默认判断组）都必须
+   覆盖 `regrind / fixture_retest / retire` 三类，缺类直接判失败并保留现役。
+   请求可用 `judge_group` 切换判断组；响应同时给出判断组与对照组的完整召回。
+3. **召回否决线**：结论给出 `judge_shift` 以及候选、现役在判断组上的三类召回。
+   任一类候选召回比现役**低超过** 2pp（严格大于；恰好 2.00pp 放行）→
+   `decision="keep"` 保留现役；否则 `decision="switch"`。演示场景本班试刻
+   报废类候选召回 0.711、现役 1.000（落后 28.9pp），结论为不换。
+4. **换型与签发同提交的一致性**：`POST /api/plans/{run_id}/changeover-sign`
+   在一个事务内完成换型判断、复核签发与签发明细落库；签发清单由结论对应的
+   单一模型对本班 7 支待查刀尖重新走 `route + allocate` 产出，每条带
+   `model_role/model_id`，并经 `ensure_uniform_model` 守卫——混用候选与现役
+   来源（一半候选一半现役）会被拒绝。keep 签发现役全清单，switch 签发候选
+   全清单；`GET /api/plans/{run_id}` 与 `.../export` 优先返回该同源签发明细。
+5. **失败 / 重跑安全**：判断异常或输入不合规时写 `changeover_judgments`
+   `status=failed` 记录并返回 422，现役指针不动；`idempotency_key` 重放返回
+   原判断；只有成功的 switch 且指针确实变化时才写一条按 judgment 唯一的
+   `changeover_switches` 并移动 `model_state` 单行指针，重跑不重复记换型。
+6. **20 秒上限**：一次判断覆盖整批历史（378 行训练）+ 两组试刻（216 行）+
+   本班待查 7 支，报告 `performance.elapsed_ms / within_limit`；本机实测
+   引擎约 0.05–0.2 秒、HTTP 端到端约 0.2 秒。
+
+换型接口：
+
+| 流程 | 请求 |
+|---|---|
+| 读取换型规则、模型、公布值、两组覆盖与现役指针 | `GET /api/changeover/context`（任意登录角色） |
+| 执行换型判断（body：`{"dataset_id"?:…,"judge_group"?:…,"idempotency_key"?:…}`） | `POST /api/changeover/judgments`（analyst/reviewer） |
+| 查看判断审计记录 | `GET /api/changeover/judgments`（任意登录角色） |
+| 换型判断 + 清单签发同时提交（body 同 review，另加 `judge_group`、`idempotency_key`） | `POST /api/plans/{run_id}/changeover-sign`（reviewer） |
+
+本地验证（无需 Docker，需 Python 3.11.2 与 requirements）：
+
+```sh
+cd backend
+python -m pytest tests/ -q            # 25 个规则/接口测试；API 集成测试需本机 PG:15432 与 Redis:6379
+DATABASE_URL=postgresql+psycopg://studio:pw@127.0.0.1:15432/workbench \
+REDIS_URL=redis://127.0.0.1:6379/0 \
+JWT_SECRET=local_dev_secret_0123456789abcdef_xyz JWT_ISSUER=yangfan-50-engraver-bits \
+python -m scripts.seed_demo
+```
 
 ## 模型参数
 

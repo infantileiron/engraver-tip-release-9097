@@ -14,7 +14,7 @@ def validate(rows):
                 raise ValueError(f"{row['case_id']} 的{field}超出台架登记上限")
         if row["cycles"] != int(row["cycles"]):
             raise ValueError(f"{row['case_id']} 的再研次数须为整数")
-        if row["cohort"] == "history" and row.get("disposition") not in LABELS:
+        if row["cohort"] in ("history", "trial") and row.get("disposition") not in LABELS:
             raise ValueError(f"{row['case_id']} 缺少有效的已确认历史分线")
 
 

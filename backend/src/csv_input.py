@@ -42,7 +42,7 @@ def parse_csv(raw):
                 cells[key] = _parse_cell(row.get(key, ""), kind)
             except ValueError as error:
                 raise ValueError(f"line {reader.line_num}, {key}: {error}") from error
-        if cells["case_id"] in ids or cells["cohort"] not in {"history", "candidate"}:
+        if cells["case_id"] in ids or cells["cohort"] not in {"history", "candidate", "trial"}:
             raise ValueError(f"line {reader.line_num}: duplicate case_id or invalid cohort")
         ids.add(cells["case_id"])
         records.append(cells)

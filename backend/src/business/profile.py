@@ -20,4 +20,27 @@ PROFILE = {
         "08:40 RG-P03 回夹持台复测，RG-P04 进入磨耗超限报废复核，RG-P05 的材料需要补标样。",
         "09:00 班长复核分线清单，下游工位执行再研并把复刻样留档。",
     ],
+    "changeover": {
+        "reconcile_tolerance_pp": 2.0,
+        "recall_margin_pp": 2.0,
+        "performance_limit_ms": 20000,
+        "judge_groups": ["current_shift（本班试刻 DEC-TRIAL，默认判断组）",
+                         "last_month（上月整月复核 NOV-REVIEW，对照组）"],
+        "rules": [
+            "上月公布准确率必须与整月复核实算值对账，绝对偏差不超过 2 个百分点；超出则公布值不得用于换型，改以复核实算召回判断。",
+            "上月整月复核与本班试刻两组都必须齐 regrind/fixture_retest/retire 三类；换型只按指定的一个判断组决策，另一组仅作对照。",
+            "换型结论给出判断班次以及候选、现役在判断组上的三类召回。",
+            "候选任一类召回比现役低超过 2 个百分点即不换（keep，保留现役）；恰好低 2pp 或更好则可以换型（switch）。",
+            "换型与清单签发同时提交时，签发清单必须全部来自同一个模型版本，禁止一半候选一半现役；合并端点为 POST /api/plans/{run_id}/changeover-sign。",
+            "判断失败或重跑均保留现役；幂等键重放返回原判断，switch 事件按判断唯一记录，不重复记换型。",
+            "整批历史加本班待查的换型判断须在 20 秒内完成，报告返回 elapsed_ms 与 within_limit。",
+        ],
+        "endpoints": [
+            "GET /api/changeover/context",
+            "POST /api/changeover/judgments",
+            "GET /api/changeover/judgments",
+            "POST /api/plans/{run_id}/changeover-sign",
+        ],
+        "csv_cohort_trial": "cohort=trial 的行表示已确认三类标签的换型评估试刻；shift_lot 以 NOV 开头归入上月整月复核组，以 DEC 开头归入本班试刻组。",
+    },
 }

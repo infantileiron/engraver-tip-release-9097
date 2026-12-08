@@ -1,6 +1,7 @@
 from .bench import allocate, route
 from .forestry import DispositionForest
 from .measurement import config, validate
+from .model_versions import CANDIDATE_MODEL_ID
 from .support import MaterialSupport
 
 
@@ -16,6 +17,10 @@ def calculate(rows, options):
     items = [route(row, label, probability, support.issue(row), confidence)
              for row, (label, probability) in zip(candidates, forest.predict(candidates))]
     used_minutes = allocate(items, bench_minutes)
+    for item in items:
+        # 现有分线 run 由候选 ExtraTrees 产出，显式标记来源，供换型签发一致性核对。
+        item["model_role"] = "candidate"
+        item["model_id"] = CANDIDATE_MODEL_ID
     return {
         "metrics": {**forest.metrics, "bench_budget": bench_minutes,
                     "bench_used": used_minutes, "bench_remaining": bench_minutes - used_minutes,

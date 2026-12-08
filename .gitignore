@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.pytest_cache/
 
 # Solo-BingwuYear-11：凭据、依赖与构建产物不进仓库
 .env.*

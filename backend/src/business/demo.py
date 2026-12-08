@@ -37,4 +37,7 @@ def rows():
     result.extend({"case_id": code, "cohort": "candidate", "shift_lot": "DEC-DAY",
                    "material": material, "disposition": None, **dict(zip(MEASURES, values))}
                   for code, material, values in cases)
+    # 换型评审两组已确认三类样本：上月整月复核台账（NOV-REVIEW）与本班试刻（DEC-TRIAL）。
+    from .changeover_demo import trial_rows
+    result.extend(trial_rows())
     return result
